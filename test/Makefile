@@ -65,6 +65,7 @@ OVS_MANIFESTS := $(E2E_DIR)/manifests/ovs-files
 # The deadline is Ginkgo's, not "go test"'s (-timeout 0 below): an overrun then
 # ends as a spec failure with a progress report instead of an opaque panic.
 TIER1_TIMEOUT          ?= 30m
+TIER2_TIMEOUT          ?= 90m
 
 E2E_TIMEOUT      ?= $(TIER1_TIMEOUT)
 E2E_LABEL_FILTER ?=
@@ -81,7 +82,7 @@ ifneq ($(CI),)
 GINKGO_FLAGS += --ginkgo.no-color
 endif
 
-.PHONY: test test-tier1 build-ovs-image push-ovs-image deploy-ovs \
+.PHONY: test test-tier1 test-tier2 build-ovs-image push-ovs-image deploy-ovs \
         build-driver-image push-driver-image deploy-driver e2e-up \
         e2e-down collect-artifacts registry-check help
 
@@ -101,6 +102,9 @@ test:
 
 test-tier1:
 	$(MAKE) test E2E_LABEL_FILTER='tier1' E2E_TIMEOUT=$(TIER1_TIMEOUT)
+
+test-tier2:
+	$(MAKE) test E2E_LABEL_FILTER='tier2 && !kubevirt' E2E_TIMEOUT=$(TIER2_TIMEOUT)
 
 
 # --- OVS deployment ----------------------------------------------------------
@@ -185,6 +189,6 @@ help:
 	@echo "Cluster:  cluster-up cluster-down cluster-kubeconfig kubevirtci-sync install-kubevirt"
 	@echo "Images:   build-ovs-image push-ovs-image build-driver-image push-driver-image"
 	@echo "Deploy:   deploy-ovs deploy-driver e2e-up e2e-down"
-	@echo "Tests:    test test-tier1"
+	@echo "Tests:    test test-tier1 test-tier2"
 	@echo ""
 	@echo "Configuration: cluster/pin.mk (versions), cluster/topology.mk (cluster shape)"
