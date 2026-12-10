@@ -15,7 +15,7 @@
 # limitations under the License.
 #
 # CI entrypoint: the Prow job runs this and nothing else. Every phase is a
-# make target from test/Makefile.
+# make target from test/Makefile. See test/README.md for the variables it reads.
 
 set -euo pipefail
 
