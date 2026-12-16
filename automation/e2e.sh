@@ -20,7 +20,7 @@
 set -euo pipefail
 
 # This passes the test tier to run the make command
-E2E_TARGET=${E2E_TARGET:-test-tier2}
+E2E_TARGET=${E2E_TARGET:-test-all}
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 MAKE_TEST=(make -C "${REPO_ROOT}/test")

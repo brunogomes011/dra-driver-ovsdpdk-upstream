@@ -66,6 +66,9 @@ OVS_MANIFESTS := $(E2E_DIR)/manifests/ovs-files
 # ends as a spec failure with a progress report instead of an opaque panic.
 TIER1_TIMEOUT          ?= 30m
 TIER2_TIMEOUT          ?= 90m
+TIER2_NUMA_TIMEOUT     ?= 45m
+TIER2_KUBEVIRT_TIMEOUT ?= 60m
+ALL_TIERS_TIMEOUT      ?= 120m
 
 E2E_TIMEOUT      ?= $(TIER1_TIMEOUT)
 E2E_LABEL_FILTER ?=
@@ -82,9 +85,11 @@ ifneq ($(CI),)
 GINKGO_FLAGS += --ginkgo.no-color
 endif
 
-.PHONY: test test-tier1 test-tier2 build-ovs-image push-ovs-image deploy-ovs \
-        build-driver-image push-driver-image deploy-driver e2e-up \
-        e2e-down collect-artifacts registry-check help
+.PHONY: test test-tier1 test-tier2 test-tier2-numa test-tier2-kubevirt-numa \
+        test-all build-ovs-image push-ovs-image deploy-ovs build-driver-image \
+        push-driver-image deploy-driver e2e-up e2e-down collect-artifacts help \
+        registry-check verify verify-fmt verify-tidy verify-vet verify-lint \
+        verify-specs
 
 # An absent registry container leaves REGISTRY_PORT empty, which would surface
 # as an unreadable "localhost:/image" reference.
@@ -106,6 +111,16 @@ test-tier1:
 test-tier2:
 	$(MAKE) test E2E_LABEL_FILTER='tier2 && !kubevirt' E2E_TIMEOUT=$(TIER2_TIMEOUT)
 
+test-tier2-numa:
+	$(MAKE) test E2E_LABEL_FILTER='tier2 && numa && !kubevirt' E2E_TIMEOUT=$(TIER2_NUMA_TIMEOUT)
+
+test-tier2-kubevirt-numa:
+	$(MAKE) test E2E_LABEL_FILTER='tier2 && numa && kubevirt' E2E_TIMEOUT=$(TIER2_KUBEVIRT_TIMEOUT)
+
+# The default labels to run all needed tests using $REPO_ROOT/automation/e2e.sh
+# The numa label is needed to set all required environment variables (TOPOLOGY_PCI_NUMA1/NUMA2/BOND) from numa tests
+test-all:
+	$(MAKE) test E2E_LABEL_FILTER='tier1 || tier2 || numa || kubevirt' E2E_TIMEOUT=$(ALL_TIERS_TIMEOUT)
 
 # --- OVS deployment ----------------------------------------------------------
 
@@ -151,6 +166,34 @@ deploy-driver: push-driver-image
 	$(MAKE) -C $(REPO_ROOT) deploy IMAGE_NAME=$(DRIVER_IMAGE) IMAGE_TAG=$(IMAGE_TAG)
 	$(KUBECTL) -n $(DRIVER_NAME) rollout status daemonset/$(DRIVER_NAME) --timeout=5m
 
+# --- Static checks -----------------------------------------------------------
+#
+# e2e/ is a module of its own, so the repository's vet, test and lint targets
+# never reach it. Nothing here needs a cluster.
+
+GOLANGCI_LINT := $(REPO_ROOT)/bin/golangci-lint
+
+verify: verify-fmt verify-tidy verify-vet verify-lint verify-specs
+
+verify-fmt:
+	@out=$$(cd $(E2E_DIR) && gofmt -l .); \
+		[[ -z $$out ]] || { echo "gofmt needed:"; echo "$$out"; exit 1; }
+
+verify-tidy:
+	cd $(E2E_DIR) && go mod tidy -diff
+
+verify-vet:
+	cd $(E2E_DIR) && go vet ./...
+
+# Built by the repository Makefile so both modules lint with one pinned version.
+verify-lint:
+	$(MAKE) -C $(REPO_ROOT) $(GOLANGCI_LINT)
+	cd $(E2E_DIR) && $(GOLANGCI_LINT) run ./...
+
+# The unit tests run for real; the Ginkgo suite only builds its spec tree.
+verify-specs:
+	cd $(E2E_DIR) && go test -count=1 -timeout 5m . \
+		-args --ginkgo.dry-run --ginkgo.fail-on-pending --ginkgo.no-color
 
 # --- Lifecycle ---------------------------------------------------------------
 
@@ -189,6 +232,8 @@ help:
 	@echo "Cluster:  cluster-up cluster-down cluster-kubeconfig kubevirtci-sync install-kubevirt"
 	@echo "Images:   build-ovs-image push-ovs-image build-driver-image push-driver-image"
 	@echo "Deploy:   deploy-ovs deploy-driver e2e-up e2e-down"
-	@echo "Tests:    test test-tier1 test-tier2"
+	@echo "Tests:    test test-tier1 test-tier2 test-tier2-numa test-tier2-kubevirt-numa test-all"
+	@echo "Checks:   verify  (fmt tidy vet lint specs; no cluster needed)"
+	@echo "CI:       collect-artifacts  (see ../automation/e2e.sh)"
 	@echo ""
 	@echo "Configuration: cluster/pin.mk (versions), cluster/topology.mk (cluster shape)"
