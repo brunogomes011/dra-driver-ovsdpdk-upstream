@@ -15,15 +15,16 @@
 # limitations under the License.
 #
 # CI entrypoint: the Prow job runs this and nothing else. Every phase is a
-# make target. The phases grow with the e2e stack: this first stage brings
-# the cluster up and verifies it; the later PRs add images, deployment and
-# the spec lanes.
+# make target from test/Makefile.
 
 set -euo pipefail
 
+# This passes the test tier to run the make command
+E2E_TARGET=${E2E_TARGET:-test-tier1}
+
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-MAKE_TEST=(make -C "${REPO_ROOT}/test/cluster")
-PHASES=${PHASES:-cluster}
+MAKE_TEST=(make -C "${REPO_ROOT}/test")
+PHASES=${PHASES:-cluster images deploy test}
 ARTIFACTS=${ARTIFACTS:-${REPO_ROOT}/_artifacts}
 if [[ ${ARTIFACTS} != /* ]]; then
 	ARTIFACTS="${PWD}/${ARTIFACTS}"
@@ -34,16 +35,28 @@ COLLECT_TIMEOUT=${COLLECT_TIMEOUT:-5m}
 
 log() { echo "[e2e] $*"; }
 
+# The Prow bootstrap image ships no Go; a local run with a current toolchain
+# installs nothing.
+"${REPO_ROOT}/test/cluster/install-go.sh" "${REPO_ROOT}/bin"
+if [[ -x ${REPO_ROOT}/bin/go/bin/go ]]; then
+	export PATH="${REPO_ROOT}/bin/go/bin:${PATH}"
+fi
+log "go: $(go version)"
+
 # A run that enters this phase owns the cluster; one that does not (the
-# local re-run case) leaves it up. Claim before startup so a partial
-# failure still tears down; an explicit SKIP_CLUSTER_DOWN overrides.
+# local re-run just the specs case) leaves it up. Claim before startup so
+# a partial failure still tears down; an explicit SKIP_CLUSTER_DOWN
+# overrides.
 phase_cluster() {
 	SKIP_CLUSTER_DOWN=${SKIP_CLUSTER_DOWN:-false}
 	"${MAKE_TEST[@]}" cluster-up
 	"${MAKE_TEST[@]}" cluster-verify
 }
+phase_images() { "${MAKE_TEST[@]}" push-ovs-image push-driver-image; }
+phase_deploy() { "${MAKE_TEST[@]}" deploy-ovs deploy-driver; }
+phase_test() { "${MAKE_TEST[@]}" "${E2E_TARGET}" GINKGO_ARGS="${GINKGO_ARGS:-}"; }
 
-# Runs on every exit path, including the failure we want diagnosed.
+# Runs on every exit path, including the test failure we want diagnosed.
 cleanup() {
 	local rc=$?
 	set +e
