@@ -67,7 +67,7 @@ KUBEVIRTCI_ENV_VARS = \
 KUBEVIRTCI_ENV = export $(KUBEVIRTCI_ENV_VARS)
 
 .PHONY: kubevirtci-sync cluster-up cluster-down \
-        cluster-kubeconfig install-kubevirt podman-check
+        cluster-kubeconfig cluster-verify install-kubevirt podman-check
 
 kubevirtci-sync:
 	KUBEVIRTCI_DIR=$(KUBEVIRTCI_DIR) \
@@ -109,3 +109,20 @@ cluster-down: podman-check
 
 cluster-kubeconfig:
 	@echo $(KUBECONFIG)
+
+# CI gate: wait for the configured nodes to register, then for all of
+# them to be Ready. Registration first: --all skips unregistered nodes.
+# Bounded requests and a wall-clock deadline: a stalled API server
+# cannot hang the loop or hide its timeout.
+cluster-verify:
+	@deadline=$$(( $$(date +%s) + 600 )); \
+	until [ "$$($(KUBECTL) get nodes --no-headers --request-timeout=10s 2>/dev/null | wc -l)" -ge "$(KUBEVIRT_NUM_NODES)" ]; do \
+		if [ $$(date +%s) -ge $$deadline ]; then \
+			found=$$($(KUBECTL) get nodes --no-headers --request-timeout=10s 2>/dev/null | wc -l); \
+			echo "ERROR: expected $(KUBEVIRT_NUM_NODES) registered nodes after 10m, found $$found." >&2; \
+			exit 1; \
+		fi; \
+		sleep 5; \
+	done
+	$(KUBECTL) wait --for=condition=Ready nodes --all --timeout=10m
+	$(KUBECTL) get nodes -o wide
