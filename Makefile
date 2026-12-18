@@ -32,7 +32,7 @@ BIN_DIR := $(CURDIR)/bin
 
 APIS := ovsdpdkdra/v1alpha1
 
-.PHONY: all build binary check vet lint test coverage vendor generate generate-deepcopy generate-crds generate-mocks build-image push-image deploy undeploy deploy-openshift undeploy-openshift
+.PHONY: all build binary check vet lint test test-e2e-verify coverage vendor generate generate-deepcopy generate-crds generate-mocks build-image push-image deploy undeploy deploy-openshift undeploy-openshift
 
 all: check test build
 
@@ -59,6 +59,9 @@ vet:
 
 test:
 	go test -v -coverprofile=coverage.out ./cmd/... ./pkg/...
+
+test-e2e-verify:
+	$(MAKE) -C test verify
 
 coverage: test
 	go tool cover -func=coverage.out
@@ -132,3 +135,24 @@ undeploy-openshift: ## Remove the driver from OpenShift
 	kubectl kustomize $(CURDIR)/deployments/openshift/ | \
 		kubectl delete --ignore-not-found -f -
 	kubectl delete --ignore-not-found -f $(CURDIR)/deployments/crds/
+
+# ---- kubevirtci test cluster ----------------------------------------------
+
+# Delegated to test/cluster/Makefile
+# kubevirtci.mk exports KUBECONFIG pointing at the kubevirtci
+# cluster, and a sub-make keeps that export scoped to the cluster
+# recipes, so the targets above keep the caller's own configuration.
+# Command-line overrides (e.g. KUBEVIRT_NUM_NUMA_NODES=1) propagate to
+# the sub-make.
+
+.PHONY: cluster-up cluster-down cluster-kubeconfig cluster-verify install-kubevirt
+
+# Absolutize a command-line KUBECONFIG: -C test/cluster breaks relative paths.
+KUBECONFIG_ARG := $(if $(filter command line,$(origin KUBECONFIG)),KUBECONFIG=$(abspath $(KUBECONFIG)))
+
+cluster-up cluster-down cluster-verify install-kubevirt:
+	$(MAKE) -C test/cluster $(KUBECONFIG_ARG) $@
+
+# Recipe needed to silence the sub-make's directory announcements
+cluster-kubeconfig:
+	@$(MAKE) --no-print-directory -C test/cluster $(KUBECONFIG_ARG) $@
